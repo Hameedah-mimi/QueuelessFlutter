@@ -27,6 +27,7 @@ class OrgProfileScreen extends StatefulWidget {
 class _OrgProfileScreenState extends State<OrgProfileScreen> {
   OrganizationModel? _org;
   bool _loading = true;
+  bool _startingChat = false;
   String? _error;
 
   @override
@@ -55,6 +56,28 @@ class _OrgProfileScreenState extends State<OrgProfileScreen> {
         _error = ApiClient.extractError(e);
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _startChat() async {
+    final o = _org;
+    if (o == null || _startingChat) return;
+    setState(() => _startingChat = true);
+    try {
+      await context.read<ApiClient>().dio.post(
+        '/chat/conversations/start/',
+        data: {'organization_id': int.tryParse(o.id) ?? o.id},
+      );
+      if (!mounted) return;
+      HapticFeedback.selectionClick();
+      context.go('/messages');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(ApiClient.extractError(e))));
+    } finally {
+      if (mounted) setState(() => _startingChat = false);
     }
   }
 
@@ -109,6 +132,28 @@ class _OrgProfileScreenState extends State<OrgProfileScreen> {
               ),
             ),
             actions: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: CircleAvatar(
+                  backgroundColor: isDark
+                      ? AppColors.darkBg.withValues(alpha: 0.78)
+                      : Colors.white.withValues(alpha: 0.92),
+                  child: IconButton(
+                    icon: Icon(
+                      LucideIcons.flag,
+                      size: 17,
+                      color: isDark ? AppColors.lightText : AppColors.darkText,
+                    ),
+                    tooltip: 'Report business',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push(
+                        '/report?type=organization&id=${o.id}&name=${Uri.encodeComponent(o.name)}',
+                      );
+                    },
+                  ),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.all(8),
                 child: CircleAvatar(
@@ -527,10 +572,28 @@ class _OrgProfileScreenState extends State<OrgProfileScreen> {
         ),
         child: SafeArea(
           top: false,
-          child: AppButton(
-            label: 'Book appointment',
-            icon: LucideIcons.calendarCheck,
-            onPressed: () => context.push('/org/${o.id}/book'),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 4,
+                child: AppButton(
+                  label: 'Message',
+                  variant: AppButtonVariant.secondary,
+                  icon: LucideIcons.messageCircle,
+                  loading: _startingChat,
+                  onPressed: _startChat,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 5,
+                child: AppButton(
+                  label: 'Book',
+                  icon: LucideIcons.calendarCheck,
+                  onPressed: () => context.push('/org/${o.id}/book'),
+                ),
+              ),
+            ],
           ),
         ),
       ),

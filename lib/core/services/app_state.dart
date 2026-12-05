@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -5,6 +6,7 @@ import '../models/user_model.dart';
 import 'auth_services.dart';
 import 'storage_service.dart';
 import 'api_client.dart';
+import 'push_notification_service.dart';
 
 class AppState extends ChangeNotifier {
   final StorageService storage;
@@ -18,11 +20,7 @@ class AppState extends ChangeNotifier {
   bool _biometricEnabled = false;
   Map<String, dynamic>? activeQueueTicket;
 
-  AppState({
-    required this.storage,
-    required this.auth,
-    required this.api,
-  });
+  AppState({required this.storage, required this.auth, required this.api});
 
   UserModel? get user => _user;
   bool get isAuthenticated => _user != null;
@@ -37,6 +35,16 @@ class AppState extends ChangeNotifier {
   String? get activeOrgId {
     if (!_workspace.startsWith('org:')) return null;
     return _workspace.substring(4);
+  }
+
+  void _initPushNotifications() {
+    if (_user == null) return;
+    unawaited(
+      PushNotificationService.instance.init(
+        api: api,
+        onNotificationTap: (_) {},
+      ),
+    );
   }
 
   Future<void> bootstrap() async {
@@ -59,6 +67,9 @@ class AppState extends ChangeNotifier {
       try {
         _user = await auth.syncWithBackend();
       } catch (_) {}
+      if (_user != null) {
+        _initPushNotifications();
+      }
     } else {
       _user = null;
       await storage.clearSession();
@@ -84,8 +95,8 @@ class AppState extends ChangeNotifier {
     final key = mode == ThemeMode.light
         ? 'light'
         : mode == ThemeMode.dark
-            ? 'dark'
-            : 'system';
+        ? 'dark'
+        : 'system';
     await storage.setThemeMode(key);
     notifyListeners();
   }
@@ -99,6 +110,9 @@ class AppState extends ChangeNotifier {
   Future<void> setUser(UserModel? u) async {
     _user = u;
     await storage.setCachedUser(u);
+    if (u != null) {
+      _initPushNotifications();
+    }
     notifyListeners();
   }
 
@@ -121,6 +135,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    try {
+      await PushNotificationService.instance.unregister(api);
+    } catch (_) {}
     await auth.signOut();
     _user = null;
     activeQueueTicket = null;

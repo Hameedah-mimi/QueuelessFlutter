@@ -18,9 +18,9 @@ class AuthService {
     required this.storage,
     FirebaseAuth? firebaseAuth,
     GoogleSignIn? googleSignIn,
-  })  : _firebaseAuth = firebaseAuth ?? _safeFirebaseAuth(),
-        _googleSignIn =
-            googleSignIn ?? GoogleSignIn(scopes: ['email', 'profile']);
+  }) : _firebaseAuth = firebaseAuth ?? _safeFirebaseAuth(),
+       _googleSignIn =
+           googleSignIn ?? GoogleSignIn(scopes: ['email', 'profile']);
 
   static FirebaseAuth? _safeFirebaseAuth() {
     try {
@@ -93,6 +93,11 @@ class AuthService {
     );
     await cred.user?.updateDisplayName(fullName.trim());
     return syncWithBackend();
+  }
+
+  Future<void> sendPasswordResetEmail(String email) async {
+    _requireFirebase();
+    await _firebaseAuth!.sendPasswordResetEmail(email: email.trim());
   }
 
   Future<UserModel> signInWithGoogle() async {

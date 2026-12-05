@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_button.dart';
-import '../../core/widgets/loading_view.dart';
+import '../../core/widgets/empty_state.dart';
+import '../../core/widgets/shimmer_card.dart';
 
 class WorkerDashboardScreen extends StatefulWidget {
   const WorkerDashboardScreen({super.key});
@@ -14,20 +16,11 @@ class WorkerDashboardScreen extends StatefulWidget {
 }
 
 class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
-  // Change this if your Django route for the worker dashboard is different.
-  // The backend should work out which worker it is from the login token.
-  // Expected response:
-  // {
-  //   "clients_today": 5, "completed": 1, "earned": 15000,
-  //   "next_appointment": {
-  //     "scheduled_at": "2026-11-23T10:00:00Z", "client_name": "...",
-  //     "service_name": "...", "duration_minutes": 90, "price": 20000
-  //   }   // or null when there is nothing coming up
-  // }
   static const _endpoint = '/worker/dashboard/';
 
   Map<String, dynamic> _data = {};
   bool _loading = true;
+  bool _starting = false;
   String? _error;
 
   @override
@@ -38,12 +31,80 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
 
   Future<void> _load() async {
     final api = context.read<ApiClient>();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
     try {
-      final res = await api.dio.get(_endpoint);
-      final body = res.data;
+      Map<String, dynamic> summary = {};
+      try {
+        final res = await api.dio.get(_endpoint);
+        if (res.data is Map) {
+          summary = Map<String, dynamic>.from(res.data as Map);
+        }
+      } catch (_) {
+        // Fallback: compute from /appointments/
+        final res = await api.dio.get('/appointments/');
+        final raw = res.data is Map ? (res.data['results'] ?? []) : res.data;
+        int clientsToday = 0;
+        int completed = 0;
+        num earned = 0;
+        Map<String, dynamic>? nextApt;
+        final now = DateTime.now();
+
+        if (raw is List) {
+          for (final item in raw) {
+            if (item is! Map) continue;
+            final m = Map<String, dynamic>.from(item);
+            final st = '${m['status'] ?? ''}'.toLowerCase();
+            final rawDt = m['start_at'] ?? m['scheduled_at'];
+            final dt = rawDt != null
+                ? DateTime.tryParse('$rawDt')?.toLocal()
+                : null;
+            final isToday =
+                dt != null &&
+                dt.year == now.year &&
+                dt.month == now.month &&
+                dt.day == now.day;
+
+            if (isToday) clientsToday++;
+            if (st == 'completed') {
+              completed++;
+              earned +=
+                  num.tryParse(
+                    '${m['price'] ?? m['service']?['price'] ?? 0}',
+                  ) ??
+                  0;
+            }
+            if (nextApt == null &&
+                st != 'completed' &&
+                st != 'cancelled' &&
+                st != 'rejected' &&
+                st != 'no_show') {
+              nextApt = {
+                'id': m['id'],
+                'scheduled_at': m['start_at'] ?? m['scheduled_at'],
+                'client_name': m['customer_name'] ?? 'Client',
+                'service_name': m['service_name'] ?? 'Service',
+                'duration_minutes':
+                    m['duration'] ?? m['duration_minutes'] ?? 45,
+                'price': m['price'] ?? m['service']?['price'],
+              };
+            }
+          }
+        }
+        summary = {
+          'clients_today': clientsToday,
+          'completed': completed,
+          'earned': earned,
+          'next_appointment': nextApt,
+        };
+      }
+
       if (!mounted) return;
       setState(() {
-        _data = body is Map ? Map<String, dynamic>.from(body) : {};
+        _data = summary;
         _error = null;
         _loading = false;
       });
@@ -56,15 +117,36 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     }
   }
 
-  void _retry() {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    _load();
+  Future<void> _startNextSession() async {
+    final next = _next;
+    final id = next?['id'];
+    final messenger = ScaffoldMessenger.of(context);
+    if (id == null) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('No upcoming session to start right now.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _starting = true);
+    try {
+      await context.read<ApiClient>().dio.post('/appointments/$id/start/');
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      messenger.showSnackBar(const SnackBar(content: Text('Session started')));
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text(ApiClient.extractError(e))),
+      );
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
-  // The backend may send numbers as text, so read values through num.tryParse.
   num? _num(String key) => num.tryParse('${_data[key]}');
 
   String _count(String key) {
@@ -103,24 +185,36 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     return n is Map ? Map<String, dynamic>.from(n) : null;
   }
 
-  Widget _nextCard(bool isDark) {
+  Widget _nextCard(
+    bool isDark,
+    Color accent,
+    Color surface,
+    Color border,
+    Color muted,
+  ) {
     final next = _next;
-    final when = next == null
+    final rawWhen = next?['start_at'] ?? next?['scheduled_at'];
+    final when = rawWhen == null
         ? null
-        : DateTime.tryParse('${next['scheduled_at']}')?.toLocal();
+        : DateTime.tryParse('$rawWhen')?.toLocal();
 
     Widget inner;
     if (next == null || when == null) {
-      inner = const Column(
+      inner = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Next appointment',
-            style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+            'CURRENT FOCUS',
+            style: TextStyle(
+              color: muted,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+            ),
           ),
-          SizedBox(height: 8),
-          Text(
-            'No upcoming appointments',
+          const SizedBox(height: 8),
+          const Text(
+            'All caught up — no upcoming appointments',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
         ],
@@ -145,30 +239,54 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
       inner = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Next appointment',
-            style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+          Row(
+            children: [
+              Text(
+                'NEXT APPOINTMENT',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  _until(when),
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           Text(
             _clock(when),
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
           ),
           if (!isToday)
             Text(
               '${when.day}/${when.month}',
-              style: const TextStyle(color: AppColors.mutedText),
+              style: TextStyle(color: muted, fontSize: 13),
             ),
-          const SizedBox(height: 4),
-          if (parts.isNotEmpty) Text(parts.join(' · ')),
-          const SizedBox(height: 8),
-          Text(
-            _until(when),
-            style: TextStyle(
-              color: isDark ? AppColors.tealBright : AppColors.teal,
-              fontWeight: FontWeight.w700,
+          const SizedBox(height: 6),
+          if (parts.isNotEmpty)
+            Text(
+              parts.join(' · '),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
-          ),
         ],
       );
     }
@@ -178,111 +296,147 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : AppColors.lightTeal,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.border,
+          color: isDark ? border : accent.withValues(alpha: 0.25),
         ),
       ),
       child: inner,
     );
   }
 
-  Widget _content(bool isDark) {
-    if (_loading) return const LoadingView();
-
-    if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: _retry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Try again'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text(
-            'Your day',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _kpi(isDark, 'Clients today', _count('clients_today')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: _kpi(isDark, 'Completed', _count('completed'))),
-              const SizedBox(width: 12),
-              Expanded(child: _kpi(isDark, 'Earned', _naira(_num('earned')))),
-            ],
-          ),
-          const SizedBox(height: 20),
-          _nextCard(isDark),
-          const SizedBox(height: 20),
-          AppButton(
-            label: 'Start session',
-            onPressed: () {},
-            icon: LucideIcons.play,
-          ),
-          const SizedBox(height: 10),
-          AppButton(
-            label: 'Availability',
-            variant: AppButtonVariant.secondary,
-            onPressed: () {},
-            icon: LucideIcons.clock,
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppColors.tealBright : AppColors.teal;
+    final surface = isDark ? AppColors.darkSurface : AppColors.white;
+    final border = isDark ? AppColors.darkBorder : AppColors.border;
+    final muted = isDark ? AppColors.darkMutedText : AppColors.mutedText;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Specialist')),
-      body: _content(isDark),
+      appBar: AppBar(title: const Text('Specialist Console')),
+      body: _loading
+          ? const Padding(
+              padding: EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  ShimmerCard(height: 96),
+                  SizedBox(height: 14),
+                  ShimmerCard(height: 130),
+                ],
+              ),
+            )
+          : _error != null
+          ? EmptyState(
+              icon: LucideIcons.wifiOff,
+              title: 'Could not load console',
+              subtitle: _error,
+              actionLabel: 'Retry',
+              onAction: _load,
+            )
+          : RefreshIndicator(
+              onRefresh: _load,
+              color: accent,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(20),
+                children: [
+                  Text(
+                    'Your Day',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _kpi(
+                          surface,
+                          border,
+                          muted,
+                          accent,
+                          LucideIcons.users,
+                          'Clients',
+                          _count('clients_today'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _kpi(
+                          surface,
+                          border,
+                          muted,
+                          AppColors.success,
+                          LucideIcons.checkCircle,
+                          'Completed',
+                          _count('completed'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _kpi(
+                          surface,
+                          border,
+                          muted,
+                          AppColors.warning,
+                          LucideIcons.wallet,
+                          'Earned',
+                          _naira(_num('earned')),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  _nextCard(isDark, accent, surface, border, muted),
+                  const SizedBox(height: 22),
+                  AppButton(
+                    label: 'Start Next Session',
+                    icon: LucideIcons.play,
+                    loading: _starting,
+                    onPressed: _next != null ? _startNextSession : null,
+                  ),
+                  const SizedBox(height: 10),
+                  AppButton(
+                    label: 'Refresh Schedule',
+                    variant: AppButtonVariant.secondary,
+                    icon: LucideIcons.clock,
+                    onPressed: _load,
+                  ),
+                ],
+              ),
+            ),
     );
   }
 
-  Widget _kpi(bool isDark, String label, String value) {
+  Widget _kpi(
+    Color surface,
+    Color border,
+    Color muted,
+    Color iconColor,
+    IconData icon,
+    String label,
+    String value,
+  ) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.border,
-        ),
+        color: surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border),
       ),
       child: Column(
         children: [
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(height: 8),
           Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
           ),
+          const SizedBox(height: 2),
           Text(
             label,
-            style: const TextStyle(color: AppColors.mutedText, fontSize: 11),
+            style: TextStyle(color: muted, fontSize: 11.5),
             textAlign: TextAlign.center,
           ),
         ],

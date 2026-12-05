@@ -42,9 +42,35 @@ class DataService {
     );
   }
 
-  Future<List<AppointmentModel>> fetchAppointments({String? status}) async {
+  Future<List<Map<String, dynamic>>> fetchCategories() async {
+    final res = await api.dio.get('/categories/');
+    final data = res.data;
+    final list = data is Map && data['results'] is List
+        ? data['results'] as List
+        : data is List
+        ? data
+        : <dynamic>[];
+    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> createOrganization(
+    Map<String, dynamic> body,
+  ) async {
+    final res = await api.dio.post('/manage/organizations/', data: body);
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<List<AppointmentModel>> fetchAppointments({
+    String? status,
+    String? scope,
+    String? organizationId,
+  }) async {
     final q = <String, dynamic>{};
     if (status != null) q['status'] = status;
+    if (scope != null && scope.isNotEmpty) q['scope'] = scope;
+    if (organizationId != null && organizationId.isNotEmpty) {
+      q['organization_id'] = organizationId;
+    }
     final res = await api.dio.get('/appointments/', queryParameters: q);
     final data = res.data;
     final list = data is Map && data['results'] is List
@@ -66,8 +92,11 @@ class DataService {
     );
   }
 
-  Future<void> cancelAppointment(String id) async {
-    await api.dio.patch('/appointments/$id/', data: {'status': 'cancelled'});
+  Future<void> cancelAppointment(String id, {String reason = ''}) async {
+    await api.dio.post(
+      '/appointments/$id/cancel/',
+      data: {if (reason.isNotEmpty) 'reason': reason},
+    );
   }
 
   Future<List<Map<String, dynamic>>> fetchNotifications() async {

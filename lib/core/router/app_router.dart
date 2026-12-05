@@ -5,8 +5,11 @@ import '../../features/splash/splash_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/auth/login_screen.dart';
 import '../../features/auth/register_screen.dart';
+import '../../features/auth/forgot_password_screen.dart';
+import '../../features/support/report_screen.dart';
 import '../../features/home/shell_screen.dart';
 import '../../features/home/home_screen.dart';
+import '../../features/org_workspace/org_screen.dart';
 import '../../features/explore/explore_screen.dart';
 import '../../features/organization_profile/org_profile_screen.dart';
 import '../../features/booking/booking_flow_screen.dart';
@@ -31,8 +34,8 @@ GoRouter createRouter(AppState appState, StorageService storage) {
       final loc = state.matchedLocation;
       final isSplash = loc == '/splash';
       final isOnboarding = loc == '/onboarding';
-      final isAuth = loc == '/login' || loc == '/register';
-
+      final isAuth =
+          loc == '/login' || loc == '/register' || loc == '/forgot-password';
       if (isSplash) return null;
 
       final seen = storage.hasSeenOnboarding;
@@ -59,6 +62,22 @@ GoRouter createRouter(AppState appState, StorageService storage) {
       GoRoute(
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
+      ),
+      GoRoute(
+        path: '/forgot-password',
+        builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/create-organization',
+        builder: (context, state) => const CreateOrganizationScreen(),
+      ),
+      GoRoute(
+        path: '/report',
+        builder: (context, state) => ReportScreen(
+          initialType: state.uri.queryParameters['type'],
+          initialTargetId: state.uri.queryParameters['id'],
+          initialTargetName: state.uri.queryParameters['name'],
+        ),
       ),
       ShellRoute(
         builder: (context, state, child) => ShellScreen(child: child),

@@ -321,6 +321,19 @@ class _AppDrawer extends StatelessWidget {
                       onTap: () =>
                           _go(context, '/worker-dashboard', push: true),
                     ),
+                  _DrawerItem(
+                    icon: LucideIcons.shieldAlert,
+                    label: 'Report Issue',
+                    selected: currentLocation == '/report',
+                    onTap: () => _go(context, '/report', push: true),
+                  ),
+                  _DrawerItem(
+                    icon: LucideIcons.plusCircle,
+                    label: 'Create Organization',
+                    selected: currentLocation == '/create-organization',
+                    onTap: () =>
+                        _go(context, '/create-organization', push: true),
+                  ),
                 ],
               ),
             ),

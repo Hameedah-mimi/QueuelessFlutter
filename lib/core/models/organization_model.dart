@@ -17,6 +17,7 @@ class OrganizationModel {
   final String? closesAt;
   final String? category;
   final bool isFavourite;
+  final int workerSelectionFee;
   final List<String> gallery;
   final List<ServiceModel> services;
   final List<WorkerModel> workers;
@@ -40,6 +41,7 @@ class OrganizationModel {
     this.closesAt,
     this.category,
     this.isFavourite = false,
+    this.workerSelectionFee = 0,
     this.gallery = const [],
     this.services = const [],
     this.workers = const [],
@@ -82,6 +84,7 @@ class OrganizationModel {
       category:
           json['category']?.toString() ?? json['category_name']?.toString(),
       isFavourite: json['is_favourite'] == true,
+      workerSelectionFee: _toInt(json['worker_selection_fee']) ?? 0,
       gallery: gallery,
       services: (json['services'] is List)
           ? (json['services'] as List)
@@ -191,8 +194,10 @@ class AppointmentModel {
   final String? workerName;
   final String? workerId;
   final DateTime? dateTime;
+  final DateTime? endAt;
   final int durationMinutes;
   final int price;
+  final int workerSelectionFee;
   final String status;
   final String? queueNumber;
   final int? peopleAhead;
@@ -206,13 +211,18 @@ class AppointmentModel {
     this.workerName,
     this.workerId,
     this.dateTime,
+    this.endAt,
     this.durationMinutes = 60,
     this.price = 0,
+    this.workerSelectionFee = 0,
     this.status = 'confirmed',
     this.queueNumber,
     this.peopleAhead,
     this.estimatedWaitMinutes,
   });
+
+  DateTime? get effectiveEndTime =>
+      endAt ?? dateTime?.add(Duration(minutes: durationMinutes));
 
   factory AppointmentModel.fromJson(Map<String, dynamic> json) {
     DateTime? dt;
@@ -223,6 +233,10 @@ class AppointmentModel {
         json['datetime'];
     if (raw != null) {
       dt = DateTime.tryParse(raw.toString());
+    }
+    DateTime? endDt;
+    if (json['end_at'] != null) {
+      endDt = DateTime.tryParse(json['end_at'].toString());
     }
     return AppointmentModel(
       id: '${json['id']}',
@@ -241,9 +255,11 @@ class AppointmentModel {
           json['worker']?['name']?.toString(),
       workerId: '${json['worker_id'] ?? json['worker']?['id'] ?? ''}',
       dateTime: dt,
+      endAt: endDt,
       durationMinutes:
           _toInt(json['duration_minutes'] ?? json['duration']) ?? 60,
       price: _toInt(json['price'] ?? json['service']?['price']) ?? 0,
+      workerSelectionFee: _toInt(json['worker_selection_fee']) ?? 0,
       status: json['status']?.toString() ?? 'confirmed',
       queueNumber: json['queue_number']?.toString(),
       peopleAhead: _toInt(json['people_ahead']),
